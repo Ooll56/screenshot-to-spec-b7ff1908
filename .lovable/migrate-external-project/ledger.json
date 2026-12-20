@@ -1,0 +1,26 @@
+{
+  "source": "uploaded code excerpts",
+  "capabilities": [
+    {
+      "capability": "Seven frontend pages and state transitions",
+      "source": "uploaded TypeScript excerpts",
+      "outcome": "preserve",
+      "status": "verified",
+      "next_action": "None; original CSS absent, recreated styling verified in browser"
+    },
+    {
+      "capability": "Native Windows and Tuya integration",
+      "source": "implementation brief",
+      "outcome": "implement",
+      "status": "code_ready_verification_pending",
+      "next_action": "User supplies release repo; verify native features and Tuya devices on Windows"
+    },
+    {
+      "capability": "Existing user records and authentication",
+      "source": "uploaded excerpts",
+      "outcome": "not_detected",
+      "status": "not_applicable",
+      "next_action": "None; source shows local demo settings/events only"
+    }
+  ]
+}

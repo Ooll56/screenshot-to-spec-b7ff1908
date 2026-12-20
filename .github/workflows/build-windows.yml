@@ -1,0 +1,54 @@
+name: Build Windows installer
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - name: Install application dependencies
+        run: bun install --frozen-lockfile
+      - name: Test security rules
+        run: bun run test -- --maxWorkers=2
+      - name: Build desktop renderer and native processes
+        run: bun run desktop:build
+      - name: Match installer version to release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw 'Tag must use semantic versioning' }
+          $package = Get-Content electron/package.json | ConvertFrom-Json
+          $package.version = $version
+          $package | ConvertTo-Json -Depth 20 | Set-Content electron/package.json
+      - name: Install Windows packaging tools
+        working-directory: electron
+        run: bun install
+      - name: Package NSIS installer
+        working-directory: electron
+        run: bunx electron-builder --win nsis --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SystemArmed-Windows-x64
+          path: release/*.exe
+          if-no-files-found: error
+      - name: Attach installer to GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release view $env:GITHUB_REF_NAME *> $null
+          if ($LASTEXITCODE -ne 0) { gh release create $env:GITHUB_REF_NAME --generate-notes --title "System Armed $env:GITHUB_REF_NAME" }
+          gh release upload $env:GITHUB_REF_NAME release/*.exe --clobber

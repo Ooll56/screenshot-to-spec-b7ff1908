@@ -1,0 +1,18 @@
+{
+  "name": "system-armed-desktop",
+  "productName": "System Armed",
+  "version": "0.1.0",
+  "main": "dist/main.cjs",
+  "private": true,
+  "devDependencies": { "electron-builder": "^26.0.12" },
+  "build": {
+    "appId": "app.systemarmed.desktop",
+    "productName": "System Armed",
+    "electronVersion": "39.2.7",
+    "directories": { "output": "../release" },
+    "files": ["dist/**/*", "package.json"],
+    "asar": true,
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "artifactName": "SystemArmed-Setup-${version}.exe" },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "createStartMenuShortcut": true }
+  }
+}

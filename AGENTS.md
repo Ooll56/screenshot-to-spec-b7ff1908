@@ -28,3 +28,10 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Architecture
+- Keep the hosted TanStack Start app and its seven file routes; the supplied shared UI lives in src/components/system-panel.tsx to preserve the imported interface.
+- Native Windows operations and Tuya secrets belong exclusively in electron/, behind a narrow validated preload API; the web preview must never imply native protection.
+- The Electron renderer uses a separate Vite entry and the shared page components, keeping Node/Electron dependencies out of the hosted Worker bundle.
+- Build NSIS installers using electron-builder only on the Windows GitHub runner; never run installer packaging or install Electron into the root sandbox project.
+- Store desktop credentials with Electron safeStorage encryption in app userData and refuse persistence when encryption is unavailable; browser demo data remains session-only.
