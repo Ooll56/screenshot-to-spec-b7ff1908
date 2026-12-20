@@ -8,3 +8,7 @@
 - Pending: a publicly accessible installer release must be published in Ooll56/screenshot-to-spec-b7ff1908 before a live download can be verified.
 - Pending: live Tuya verification waits on credentials and actual device status/command codes entered in the Windows app.
 - Pending: Windows APIs, shortcuts, multiple displays, and NSIS installation require verification on a Windows computer; no installer was produced here.
+
+- Done: editable device registry with type-specific actions, add/edit/delete, capability discovery and confirmed temporary device tests; browser checks and 17 automated tests passed; desktop bundle built.
+- Done: lights default to off; RGB defaults to red blinking with supported Tuya codes, cancellation and previous-state restoration.
+- Pending: the already installed desktop binary cannot be patched from chat; native changes need a newly built Windows installer once (not a source ZIP). Actual light behavior awaits real-device testing.

@@ -8,7 +8,15 @@ Run `bun install`, then `bun run desktop:build`. On Windows install the packagin
 
 ## Configure on Windows
 
-Open Settings in the desktop app. Enter the Tuya Cloud project client ID/secret, the region matching the device data center, the motion sensor's actual status code, and JSON lighting commands. Obtain these from the Tuya Developer Platform project and API Explorer. Commands have `deviceId`, `code`, and `value`; only the four specified lights are accepted. No command codes or lighting values have been assumed. Credentials and preferences are encrypted with Electron safeStorage in the application userData directory. Configuration changes require disarming. Never paste credentials into the Lovable chat.
+Open Settings in the updated desktop app. Enter the Tuya Cloud project client ID/secret, the region matching the data center, and the motion status code. Obtain these from the Tuya Developer Platform project and API Explorer. Never paste credentials into chat.
+
+Use Devices to add or edit device IDs, names, types and motion actions, or delete devices. Sensor actions are monitoring or no action; lights/sockets support on/off; RGB supports solid red and blinking red. Normal lights default to off, RGB to blinking red. Save a device before reading its writable functions/status codes or testing the saved action. Device tests require explicit confirmation and temporarily change real hardware, then attempt restoration. Disarm and unlock before editing; arming/configuration changes are blocked during a test.
+
+The desktop discovers each device's writable instruction set from Tuya before constructing commands. RGB sends power on, work_mode colour and red HSV using the advertised colour_data or colour_data_v2 scale. Unsupported codes and missing prior states produce a named device error, never silent success. Cloud blinking toggles power every two seconds after the previous request completes, so latency slows it; it is not a local hardware strobe. Disarming stops blinking immediately but restoration still waits for Windows unlock. Failures on one device do not block other lights.
+
+Credentials, device registry and preferences are encrypted with Electron safeStorage in userData. Existing credentials remain compatible; a missing registry uses the original five devices with the new defaults. Legacy JSON lighting configuration is retained for file compatibility but replaced by device-specific actions. Browser edits remain session-only and never issue real commands.
+
+This project cannot remotely patch an already installed Electron binary. These native/API changes require an updated Windows installer once; no source ZIP is needed. Changing devices later is done inside the updated app without rebuilding or downloading another ZIP. There is no automatic updater in the existing app.
 
 Tuya signing follows https://developer.tuya.com/en/docs/iot/new-singnature?id=Kbw0q34cs2e5g . The main process polls once per second **after the prior poll finishes**, so cloud latency adds to detection time; this is not instant delivery. Network failures mark monitoring unavailable. Verify Tuya project permissions, sensor reporting, and each light's command codes on real hardware.
 

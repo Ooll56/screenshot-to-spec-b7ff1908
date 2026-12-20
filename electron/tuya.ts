@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import type { TuyaConfig } from '../src/lib/native-api';
+import type { DeviceFunction, DeviceCommand } from '../src/lib/device-rules';
 export const endpoints: Record<string, string> = { eu: 'https://openapi.tuyaeu.com', us: 'https://openapi.tuyaus.com', cn: 'https://openapi.tuyacn.com', in: 'https://openapi.tuyain.com' };
 export function signature(clientId: string, secret: string, token: string, timestamp: string, nonce: string, method: string, path: string, body: string) {
   const hash = createHash('sha256').update(body).digest('hex');
@@ -26,16 +27,18 @@ export class TuyaClient {
         ...(token ? { access_token: token } : {}), 'Content-Type': 'application/json' },
       ...(body ? { body } : {}), signal: AbortSignal.timeout(10000),
     });
-    if (!response.ok) throw new Error('Tuya request failed');
+    if (!response.ok) throw new Error(`Tuya HTTP ${response.status}`);
     const json = await response.json() as { success: boolean; result: T; code?: string };
     if (!json.success) {
       if (['1010', '1011'].includes(String(json.code))) { this.token = ''; this.expires = 0; }
-      throw new Error('Tuya authorization or device request failed');
+      throw new Error(`Tuya rejected request (code ${json.code ?? 'unknown'}). Check project permissions and device access.`);
     }
     return json.result;
   }
   status(id: string) { return this.request<{ code: string; value: unknown }[]>('GET', `/v1.0/devices/${id}/status`); }
   info(id: string) { return this.request<{ online: boolean }>('GET', `/v1.0/devices/${id}`); }
+  async functions(id: string) { return (await this.request<{ functions: DeviceFunction[] }>('GET', `/v1.0/devices/${id}/functions`)).functions; }
+  commands(id: string, commands: DeviceCommand[]) { return this.request<boolean>('POST', `/v1.0/devices/${id}/commands`, { commands }); }
   command(id: string, code: string, value: unknown) { return this.request<boolean>('POST', `/v1.0/devices/${id}/commands`, { commands: [{ code, value }] }); }
 }
 export function motionDetected(rows: { code: string; value: unknown }[], code: string) {

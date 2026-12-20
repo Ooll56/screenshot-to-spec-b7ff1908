@@ -13,6 +13,10 @@ import { TuyaClient, motionDetected } from './tuya';
 import { ArmingSequence } from './sequence';
 import { protectWindows } from './windows';
 import { canRestoreDesktop } from './restoration';
+import { registrySchema, type DeviceRule } from '../src/lib/device-rules';
+import { LightingController } from './lighting';
+let registry: DeviceRule[] = devices.map(d => ({ ...d }));
+const lighting = new LightingController(text => publish(text));
 let main: BrowserWindow;
 let status: DemoStatus = 'DISARMED';
 let settings: Settings = { ...defaultSettings };
@@ -20,6 +24,7 @@ let config: TuyaConfig | undefined;
 let client: TuyaClient | undefined;
 let message = 'Desktop ready. Connect Tuya before arming.';
 let connected = false;
+let testingLight = false;
 let lightTimer: ReturnType<typeof setTimeout> | undefined;
 let shortcuts = false;
 let locked = false;
@@ -29,17 +34,17 @@ let lightingTask = Promise.resolve();
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let deviceStates: NativeSnapshot['devices'] = [];
 const covers = new Map<number, BrowserWindow>();
-const deviceIds = devices.map(d => d.id);
+
 const settingsSchema = z.object({ voice: z.boolean(), lighting: z.boolean(), media: z.boolean(), delay: z.number().int().min(1).max(60), volume: z.number().min(0).max(100), region: z.enum(['eu','us','cn','in']) });
-const configSchema = z.object({ clientId: z.string().min(1).max(200), clientSecret: z.string().min(1).max(200), region: z.enum(['eu','us','cn','in']), motionCode: z.string().min(1).max(100), lighting: z.array(z.object({ deviceId: z.string().refine(id => deviceIds.slice(1).includes(id)), code: z.string().regex(/^[a-zA-Z0-9_]{1,100}$/), value: z.union([z.boolean(), z.number().finite(), z.string().max(500)]) })).max(20) });
+const configSchema = z.object({ clientId: z.string().min(1).max(200), clientSecret: z.string().min(1).max(200), region: z.enum(['eu','us','cn','in']), motionCode: z.string().min(1).max(100), lighting: z.array(z.object({ deviceId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/), code: z.string().regex(/^[a-zA-Z0-9_]{1,100}$/), value: z.union([z.boolean(), z.number().finite(), z.string().max(500)]) })).max(20) });
 function snapshot(): NativeSnapshot {
-  return { status, configured: !!config, connected, settings, message, shortcuts, devices: deviceStates,
+  return { registry, status, configured: !!config, connected, settings, message, shortcuts, devices: deviceStates,
     monitors: screen.getAllDisplays().map(d => ({ id: d.id, width: d.size.width, height: d.size.height, primary: d.id === screen.getPrimaryDisplay().id })) };
 }
 function publish(text?: string) { if (text) message = text; if (main && !main.isDestroyed()) main.webContents.send('system:changed', snapshot()); }
 function persist() {
   if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure Windows encryption is unavailable; configuration was not saved.');
-  writeFileSync(path.join(app.getPath('userData'), 'configuration.enc'), safeStorage.encryptString(JSON.stringify({ settings, config })), { mode: 0o600 });
+  writeFileSync(path.join(app.getPath('userData'), 'configuration.enc'), safeStorage.encryptString(JSON.stringify({ settings, config, registry })), { mode: 0o600 });
 }
 function validateSender(event: IpcMainInvokeEvent) {
   if (event.sender !== main.webContents || event.senderFrame !== main.webContents.mainFrame || new URL(event.senderFrame.url).origin !== rendererOrigin) throw new Error('IPC sender rejected');
@@ -59,28 +64,13 @@ function coverDisplays() {
   }
 }
 function clearCovers() { for (const win of covers.values()) win.destroy(); covers.clear(); }
-async function restoreLighting() {
-  if (!client) return;
-  for (const command of savedLighting.splice(0)) {
-    try { await client.command(command.deviceId, command.code, command.value); }
-    catch { publish('Desktop restored, but a previous lighting state could not be restored.'); }
-  }
-}
-const savedLighting: { deviceId: string; code: string; value: unknown }[] = [];
+async function restoreLighting() { if (client) await lighting.restore(client); }
 async function lightingSequence() {
-  if (!client || !config || !settings.lighting) return;
-  for (const command of config.lighting) {
-    if (status !== 'PRIVACY MODE') return;
-    try {
-      const rows = await client.status(command.deviceId);
-      if (status !== 'PRIVACY MODE') return;
-      const previous = rows.find(row => row.code === command.code);
-      if (previous) savedLighting.push({ deviceId: command.deviceId, code: command.code, value: previous.value });
-      if (!await client.command(command.deviceId, command.code, command.value)) throw new Error('Command rejected');
-    } catch { publish('Privacy active; a lighting command failed. Check Tuya device codes.'); }
-  }
+  if (!client || !settings.lighting) return;
+  await lighting.start(client, registry);
 }
 async function action(a: DemoAction) {
+  if (a === 'arm' && testingLight) throw new Error('Wait for the device test to finish before arming.');
   if (a === 'arm' && (!connected || process.platform !== 'win32')) throw new Error('Connect Tuya on Windows before arming.');
   if (a === 'restore' && !canRestoreDesktop(locked)) throw new Error('Unlock Windows with your Windows credentials before restoring.');
   const next = nextDemoStatus(status, a);
@@ -95,8 +85,9 @@ async function action(a: DemoAction) {
     if (canRestoreDesktop(locked)) clearCovers();
     graceUntil = Date.now() + settings.delay * 1000;
     publish(status === 'ARMED' ? 'System armed. Motion monitoring active after the grace period.' : 'System disarmed. Any Windows lock remains in force.');
+    await lighting.stop();
     await lightingTask;
-    if (canRestoreDesktop(locked) && savedLighting.length) await restoreLighting();
+    if (canRestoreDesktop(locked)) await restoreLighting();
   }
   return snapshot();
 }
@@ -104,34 +95,44 @@ async function poll() {
   if (shuttingDown) return;
   try {
     if (client && config) {
-      const motionId = deviceIds[0]!;
-      const info = await client.info(motionId);
-      const rows = await client.status(motionId);
-      if (!rows.some(row => row.code === config!.motionCode)) throw new Error('Configured motion status code not found');
-      connected = info.online;
-      deviceStates = [{ id: motionId, online: info.online, state: motionDetected(rows, config.motionCode) ? 'Motion detected' : 'Clear' }, ...deviceStates.filter(d => d.id !== motionId)];
-      if (!connected) message = 'Motion sensor offline. Motion protection cannot be guaranteed.';
-      if (connected && status === 'ARMED' && Date.now() >= graceUntil && motionDetected(rows, config.motionCode)) await action('motion');
+      const currentClient = client;
+      const sensors = registry.filter(d => d.kind === 'sensor' && d.behavior === 'monitor');
+      let allOnline = sensors.length > 0;
+      let detected = false;
+      for (const sensor of sensors) {
+        const info = await currentClient.info(sensor.id);
+        const rows = await currentClient.status(sensor.id);
+        if (client !== currentClient) throw new Error('Tuya configuration changed. Retrying monitoring.');
+        const code = sensor.motionCode || config.motionCode;
+        if (!rows.some(row => row.code === code)) throw new Error(`${sensor.name}: motion code not found`);
+        const motion = motionDetected(rows, code);
+        allOnline = allOnline && info.online;
+        detected = detected || (info.online && motion);
+        deviceStates = [{ id: sensor.id, online: info.online, state: motion ? 'Motion detected' : 'Clear' }, ...deviceStates.filter(d => d.id !== sensor.id)];
+      }
+      connected = allOnline;
+      if (!connected) message = 'Motion monitoring unavailable. Check sensor connection and configured status code.';
+      if (detected && status === 'ARMED' && Date.now() >= graceUntil) await action('motion');
       publish();
     }
-  } catch { connected = false; publish('Tuya connection lost. Motion protection cannot be guaranteed.'); }
+  } catch (error) { connected = false; publish(error instanceof Error ? error.message : 'Tuya connection lost. Motion protection cannot be guaranteed.'); }
   if (!shuttingDown) pollTimer = setTimeout(() => { void poll(); }, 1000);
 }
 async function pollLights() {
   const currentClient = client;
-  if (currentClient) for (const device of devices.slice(1)) {
+  if (currentClient) for (const device of registry.filter(d => d.kind !== 'sensor' || d.behavior !== 'monitor')) {
     try { const info = await currentClient.info(device.id); const rows = await currentClient.status(device.id); if (client !== currentClient) break; deviceStates = [...deviceStates.filter(d => d.id !== device.id), { id: device.id, online: info.online, state: info.online ? rows.map(row => `${row.code}: ${String(row.value)}`).join(', ').slice(0, 200) : 'Offline' }]; publish(); }
     catch { deviceStates = [...deviceStates.filter(d => d.id !== device.id), { id: device.id, online: false, state: 'Unavailable' }]; publish(); }
   }
   if (!shuttingDown) lightTimer = setTimeout(() => { void pollLights(); }, 30000);
 }
 app.on('window-all-closed', () => app.quit());
-app.on('before-quit', () => { shuttingDown = true; if (pollTimer) clearTimeout(pollTimer); if (lightTimer) clearTimeout(lightTimer); globalShortcut.unregisterAll(); clearCovers(); rendererServer?.close(); });
+app.on('before-quit', () => { shuttingDown = true; void lighting.stop(); if (pollTimer) clearTimeout(pollTimer); if (lightTimer) clearTimeout(lightTimer); globalShortcut.unregisterAll(); clearCovers(); rendererServer?.close(); });
 if (!app.requestSingleInstanceLock()) app.quit();
 else void app.whenReady().then(async () => {
   const file = path.join(app.getPath('userData'), 'configuration.enc');
   if (existsSync(file) && safeStorage.isEncryptionAvailable()) {
-    try { const saved = JSON.parse(safeStorage.decryptString(readFileSync(file))); settings = settingsSchema.parse(saved.settings); if (saved.config) { config = configSchema.parse(saved.config); client = new TuyaClient(config); } }
+    try { const saved = JSON.parse(safeStorage.decryptString(readFileSync(file))); settings = settingsSchema.parse(saved.settings); if (saved.registry) registry = registrySchema.parse(saved.registry); if (saved.config) { config = configSchema.parse(saved.config); client = new TuyaClient(config); } }
     catch { message = 'Saved configuration could not be read. Reconnect Tuya.'; }
   }
   main = new BrowserWindow({ width: 1280, height: 860, minWidth: 780, minHeight: 600, title: 'System Armed', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
@@ -145,8 +146,41 @@ else void app.whenReady().then(async () => {
   if (!shortcuts) { globalShortcut.unregisterAll(); message = 'Global shortcut registration failed. Use the app controls.'; }
   ipcMain.handle('system:snapshot', event => { validateSender(event); return snapshot(); });
   ipcMain.handle('system:action', async (event, input) => { validateSender(event); const a = z.enum(['arm','disarm','motion','restore']).parse(input); if (a === 'motion') throw new Error('Simulation is restricted to the browser demo.'); return action(a); });
-  ipcMain.handle('system:configure', (event, input) => { validateSender(event); if (status !== 'DISARMED') throw new Error('Disarm before changing Tuya configuration.'); const next = configSchema.parse(input); const previous = config; config = next; try { persist(); } catch(error) { config = previous; throw error; } client = new TuyaClient(next); connected = false; publish('Tuya configuration saved securely. Checking connection.'); });
-  ipcMain.handle('system:settings', (event, input) => { validateSender(event); if (status !== 'DISARMED') throw new Error('Disarm before changing settings.'); const previous = settings; settings = settingsSchema.parse(input); try { persist(); } catch(error) { settings = previous; throw error; } publish('Settings saved securely.'); });
+  ipcMain.handle('system:configure', (event, input) => { validateSender(event); if (status !== 'DISARMED' || testingLight) throw new Error('Disarm and finish device tests before changing Tuya configuration.'); const next = configSchema.parse(input); const previous = config; config = next; try { persist(); } catch(error) { config = previous; throw error; } client = new TuyaClient(next); connected = false; publish('Tuya configuration saved securely. Checking connection.'); });
+  ipcMain.handle('system:settings', (event, input) => { validateSender(event); if (status !== 'DISARMED' || testingLight) throw new Error('Disarm and finish device tests before changing settings.'); const previous = settings; settings = settingsSchema.parse(input); try { persist(); } catch(error) { settings = previous; throw error; } publish('Settings saved securely.'); });
+  function selectedDevice(input: unknown) {
+    const id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).parse(input);
+    const device = registry.find(d => d.id === id);
+    if (!device || !client) throw new Error('Save this device and connect Tuya first.');
+    if (status !== 'DISARMED' || locked) throw new Error('Disarm and unlock Windows before testing or editing devices.');
+    return device;
+  }
+  ipcMain.handle('system:devices', (event, input) => {
+    validateSender(event);
+    if (status !== 'DISARMED' || locked || testingLight) throw new Error('Disarm, unlock and finish tests before editing devices.');
+    const next = registrySchema.parse(input);
+    const previous = registry; registry = next;
+    try { persist(); } catch (error) { registry = previous; throw error; }
+    deviceStates = deviceStates.filter(d => registry.some(item => item.id === d.id));
+    connected = false; publish('Device actions saved securely. Checking sensors.');
+  });
+  ipcMain.handle('system:inspect-device', async (event, input) => {
+    validateSender(event); const device = selectedDevice(input);
+    const [functions, rows] = await Promise.all([client!.functions(device.id), client!.status(device.id)]);
+    return { functions, status: rows };
+  });
+  ipcMain.handle('system:test-device', async (event, input) => {
+    validateSender(event); const device = selectedDevice(input);
+    if (testingLight) throw new Error('A device test is already running.');
+    if (device.kind === 'sensor' || device.behavior === 'none') throw new Error('Choose an output action to test.');
+    testingLight = true;
+    const testClient = client!;
+    const tester = new LightingController(text => publish(text));
+    try {
+      await tester.start(testClient, [device]);
+      await new Promise(resolve => setTimeout(resolve, device.behavior === 'blink' ? 6500 : 3000));
+    } finally { await tester.restore(testClient); testingLight = false; }
+  });
   powerMonitor.on('lock-screen', () => { locked = true; });
   powerMonitor.on('unlock-screen', () => { locked = false; if (status === 'PRIVACY MODE') void action('restore').catch(error => publish(error.message)); else { clearCovers(); void lightingTask.then(() => restoreLighting()).catch(() => publish('Lighting restoration failed.')); } });
   for (const event of ['display-added','display-removed','display-metrics-changed'] as const) screen.on(event, () => { if (status === 'PRIVACY MODE' || covers.size) coverDisplays(); publish(); });
