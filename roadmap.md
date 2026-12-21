@@ -1,5 +1,5 @@
 # Current work
-- Done: saved Tuya connection details are locked in the UI and native save handler, including after reload; 21 tests passed and simulated desktop first-save/reload checks passed. Actual Windows encrypted persistence still needs Windows verification.
+- Done: saved Tuya details can be replaced while disarmed and outside device tests; 23 tests passed, simulated desktop repeat-save/reload checks passed, and native bundle checked. Actual Windows encrypted persistence still needs Windows verification.
 - Done: restored seven supplied pages, with recreated styling and session-only browser demonstrations.
 - Done: added Electron main/preload/renderer, validated IPC, display coverage, Windows lock/media pause, and authentication-gated restoration.
 - Done: encrypted local Tuya configuration, signed requests, sensor/light polling, and configurable lighting commands.

@@ -1,26 +1,33 @@
 import { describe, expect, it, vi } from 'vitest';
-import { saveConnectionOnce } from '../../electron/connection-lock';
+import { saveConnection } from '../../electron/connection-lock';
 
-describe('permanent Tuya connection saving', () => {
-  it('persists the first connection before accepting it', () => {
+const disarmed = { status: 'DISARMED', testing: false, unreadable: false };
+describe('editable encrypted Tuya connection', () => {
+  it('saves an initial connection and allows replacing it after restart', () => {
     const persist = vi.fn();
-    const value = { region: 'eu', motionCode: 'pir' };
-    expect(saveConnectionOnce(undefined, value, persist)).toBe(value);
-    expect(persist).toHaveBeenCalledWith(value);
+    let current = saveConnection({ region: 'eu' }, persist, disarmed);
+    current = saveConnection({ region: 'us' }, persist, disarmed);
+    expect(current).toEqual({ region: 'us' });
+    expect(persist).toHaveBeenLastCalledWith({ region: 'us' });
   });
-  it('rejects changes to a saved connection, including one loaded after restart', () => {
+  it('keeps the existing connection if persistence fails', () => {
+    let current = { region: 'eu' };
+    expect(() => { current = saveConnection({ region: 'us' }, () => { throw new Error('Encryption unavailable'); }, disarmed); }).toThrow('Encryption unavailable');
+    expect(current).toEqual({ region: 'eu' });
+  });
+  it.each(['ARMED', 'PRIVACY MODE'])('rejects edits in %s', status => {
     const persist = vi.fn();
-    expect(() => saveConnectionOnce({ region: 'eu' }, { region: 'us' }, persist)).toThrow('cannot be changed');
+    expect(() => saveConnection({}, persist, { ...disarmed, status })).toThrow('Disarm');
     expect(persist).not.toHaveBeenCalled();
   });
-  it('does not lock an unsuccessful first save', () => {
-    const persist = vi.fn(() => { throw new Error('Encryption unavailable'); });
-    expect(() => saveConnectionOnce(undefined, { region: 'eu' }, persist)).toThrow('Encryption unavailable');
-    expect(saveConnectionOnce(undefined, { region: 'eu' }, vi.fn())).toEqual({ region: 'eu' });
-  });
-  it('never overwrites an unreadable saved connection', () => {
+  it('rejects changes during device tests', () => {
     const persist = vi.fn();
-    expect(() => saveConnectionOnce(undefined, { region: 'eu' }, persist, true)).toThrow('cannot be changed');
+    expect(() => saveConnection({}, persist, { ...disarmed, testing: true })).toThrow('finish device tests');
+    expect(persist).not.toHaveBeenCalled();
+  });
+  it('never overwrites unreadable saved configuration', () => {
+    const persist = vi.fn();
+    expect(() => saveConnection({}, persist, { ...disarmed, unreadable: true })).toThrow('will not be overwritten');
     expect(persist).not.toHaveBeenCalled();
   });
 });

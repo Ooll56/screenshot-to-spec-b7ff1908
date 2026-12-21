@@ -15,7 +15,7 @@ import { protectWindows } from './windows';
 import { canRestoreDesktop } from './restoration';
 import { registrySchema, type DeviceRule } from '../src/lib/device-rules';
 import { LightingController } from './lighting';
-import { saveConnectionOnce } from './connection-lock';
+import { saveConnection } from './connection-lock';
 let registry: DeviceRule[] = devices.map(d => ({ ...d }));
 const lighting = new LightingController(text => publish(text));
 let main: BrowserWindow;
@@ -150,7 +150,7 @@ else void app.whenReady().then(async () => {
   if (!shortcuts) { globalShortcut.unregisterAll(); message = 'Global shortcut registration failed. Use the app controls.'; }
   ipcMain.handle('system:snapshot', event => { validateSender(event); return snapshot(); });
   ipcMain.handle('system:action', async (event, input) => { validateSender(event); const a = z.enum(['arm','disarm','motion','restore']).parse(input); if (a === 'motion') throw new Error('Simulation is restricted to the browser demo.'); return action(a); });
-  ipcMain.handle('system:configure', (event, input) => { validateSender(event); if (status !== 'DISARMED' || testingLight) throw new Error('Disarm and finish device tests before saving Tuya configuration.'); const next = configSchema.parse(input); config = saveConnectionOnce(config, next, persist, configurationUnreadable); client = new TuyaClient(next); connected = false; publish('Tuya connection details saved securely and permanently locked. Checking connection.'); });
+  ipcMain.handle('system:configure', (event, input) => { validateSender(event); const next = configSchema.parse(input); config = saveConnection(next, persist, { status, testing: testingLight, unreadable: configurationUnreadable }); client = new TuyaClient(next); connected = false; deviceStates = []; publish('Tuya connection details saved securely. Checking connection.'); });
   ipcMain.handle('system:settings', (event, input) => { validateSender(event); if (status !== 'DISARMED' || testingLight) throw new Error('Disarm and finish device tests before changing settings.'); const previous = settings; settings = settingsSchema.parse(input); try { persist(); } catch(error) { settings = previous; throw error; } publish('Settings saved securely.'); });
   function selectedDevice(input: unknown) {
     const id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).parse(input);
