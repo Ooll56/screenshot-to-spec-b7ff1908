@@ -15,12 +15,14 @@ import { protectWindows } from './windows';
 import { canRestoreDesktop } from './restoration';
 import { registrySchema, type DeviceRule } from '../src/lib/device-rules';
 import { LightingController } from './lighting';
+import { saveConnectionOnce } from './connection-lock';
 let registry: DeviceRule[] = devices.map(d => ({ ...d }));
 const lighting = new LightingController(text => publish(text));
 let main: BrowserWindow;
 let status: DemoStatus = 'DISARMED';
 let settings: Settings = { ...defaultSettings };
 let config: TuyaConfig | undefined;
+let configurationUnreadable = false;
 let client: TuyaClient | undefined;
 let message = 'Desktop ready. Connect Tuya before arming.';
 let connected = false;
@@ -38,13 +40,14 @@ const covers = new Map<number, BrowserWindow>();
 const settingsSchema = z.object({ voice: z.boolean(), lighting: z.boolean(), media: z.boolean(), delay: z.number().int().min(1).max(60), volume: z.number().min(0).max(100), region: z.enum(['eu','us','cn','in']) });
 const configSchema = z.object({ clientId: z.string().min(1).max(200), clientSecret: z.string().min(1).max(200), region: z.enum(['eu','us','cn','in']), motionCode: z.string().min(1).max(100), lighting: z.array(z.object({ deviceId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/), code: z.string().regex(/^[a-zA-Z0-9_]{1,100}$/), value: z.union([z.boolean(), z.number().finite(), z.string().max(500)]) })).max(20) });
 function snapshot(): NativeSnapshot {
-  return { registry, status, configured: !!config, connected, settings, message, shortcuts, devices: deviceStates,
+  return { registry, status, configured: !!config || configurationUnreadable, connected, settings, message, shortcuts, devices: deviceStates,
     monitors: screen.getAllDisplays().map(d => ({ id: d.id, width: d.size.width, height: d.size.height, primary: d.id === screen.getPrimaryDisplay().id })) };
 }
 function publish(text?: string) { if (text) message = text; if (main && !main.isDestroyed()) main.webContents.send('system:changed', snapshot()); }
-function persist() {
+function persist(nextConfig = config) {
+  if (configurationUnreadable) throw new Error('Saved configuration cannot be read; it will not be overwritten.');
   if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure Windows encryption is unavailable; configuration was not saved.');
-  writeFileSync(path.join(app.getPath('userData'), 'configuration.enc'), safeStorage.encryptString(JSON.stringify({ settings, config, registry })), { mode: 0o600 });
+  writeFileSync(path.join(app.getPath('userData'), 'configuration.enc'), safeStorage.encryptString(JSON.stringify({ settings, config: nextConfig, registry })), { mode: 0o600 });
 }
 function validateSender(event: IpcMainInvokeEvent) {
   if (event.sender !== main.webContents || event.senderFrame !== main.webContents.mainFrame || new URL(event.senderFrame.url).origin !== rendererOrigin) throw new Error('IPC sender rejected');
@@ -133,8 +136,9 @@ else void app.whenReady().then(async () => {
   const file = path.join(app.getPath('userData'), 'configuration.enc');
   if (existsSync(file) && safeStorage.isEncryptionAvailable()) {
     try { const saved = JSON.parse(safeStorage.decryptString(readFileSync(file))); settings = settingsSchema.parse(saved.settings); if (saved.registry) registry = registrySchema.parse(saved.registry); if (saved.config) { config = configSchema.parse(saved.config); client = new TuyaClient(config); } }
-    catch { message = 'Saved configuration could not be read. Reconnect Tuya.'; }
+    catch { configurationUnreadable = true; message = 'Saved configuration could not be read. Existing connection details remain locked and will not be overwritten.'; }
   }
+  if (existsSync(file) && !safeStorage.isEncryptionAvailable()) { configurationUnreadable = true; message = 'Windows encryption is unavailable. Existing connection details remain locked.'; }
   main = new BrowserWindow({ width: 1280, height: 860, minWidth: 780, minHeight: 600, title: 'System Armed', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
   main.setMenu(null);
   main.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -146,7 +150,7 @@ else void app.whenReady().then(async () => {
   if (!shortcuts) { globalShortcut.unregisterAll(); message = 'Global shortcut registration failed. Use the app controls.'; }
   ipcMain.handle('system:snapshot', event => { validateSender(event); return snapshot(); });
   ipcMain.handle('system:action', async (event, input) => { validateSender(event); const a = z.enum(['arm','disarm','motion','restore']).parse(input); if (a === 'motion') throw new Error('Simulation is restricted to the browser demo.'); return action(a); });
-  ipcMain.handle('system:configure', (event, input) => { validateSender(event); if (status !== 'DISARMED' || testingLight) throw new Error('Disarm and finish device tests before changing Tuya configuration.'); const next = configSchema.parse(input); const previous = config; config = next; try { persist(); } catch(error) { config = previous; throw error; } client = new TuyaClient(next); connected = false; publish('Tuya configuration saved securely. Checking connection.'); });
+  ipcMain.handle('system:configure', (event, input) => { validateSender(event); if (status !== 'DISARMED' || testingLight) throw new Error('Disarm and finish device tests before saving Tuya configuration.'); const next = configSchema.parse(input); config = saveConnectionOnce(config, next, persist, configurationUnreadable); client = new TuyaClient(next); connected = false; publish('Tuya connection details saved securely and permanently locked. Checking connection.'); });
   ipcMain.handle('system:settings', (event, input) => { validateSender(event); if (status !== 'DISARMED' || testingLight) throw new Error('Disarm and finish device tests before changing settings.'); const previous = settings; settings = settingsSchema.parse(input); try { persist(); } catch(error) { settings = previous; throw error; } publish('Settings saved securely.'); });
   function selectedDevice(input: unknown) {
     const id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).parse(input);

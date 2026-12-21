@@ -388,21 +388,26 @@ export function TestingPage() {
 }
 
 function ConnectionSettings({ native }: { native: boolean }) {
-  const { settings, notify } = useSystem();
+  const { settings, notify, native: snapshot } = useSystem();
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [region, setRegion] = useState(settings.region);
   const [motionCode, setMotionCode] = useState('');
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
   return <section className="panel connection-panel"><PanelTitle icon={Cable} title="Tuya connection" />
     {!native ? <div className="connection-note"><LockKeyhole size={24}/><div><h3>Connect securely in the Windows app.</h3><p>Credentials stay encrypted on your computer, never in this browser preview. Motion monitoring needs a Tuya cloud project linked to your devices.</p></div></div> :
-    <form onSubmit={async event => { event.preventDefault(); setBusy(true); try { await window.systemArmedApi!.configure({ clientId, clientSecret, region, motionCode, lighting: [] }); setClientSecret(''); notify('Credentials saved securely. Checking your connection.', 'Connection'); } catch(error) { notify(error instanceof Error ? error.message : 'Check your connection details.', 'Connection'); } finally { setBusy(false); } }}>
+    snapshot?.configured || saved ? <div className="connection-note"><LockKeyhole size={24}/><div><h3>Tuya connection permanently saved</h3><p>Your connection details are encrypted on this computer and stay saved after restarting. They cannot be edited or deleted in this app. Device names and actions remain editable in Devices.</p></div></div> :
+    <form onSubmit={async event => { event.preventDefault(); if (!confirmed || busy || saved || snapshot?.configured) return; setBusy(true); try { await window.systemArmedApi!.configure({ clientId, clientSecret, region, motionCode, lighting: [] }); setClientSecret(''); setClientId(''); setMotionCode(''); setSaved(true); notify('Connection details saved securely and permanently locked. Checking your connection.', 'Connection'); } catch(error) { notify(error instanceof Error ? error.message : 'Check your connection details.', 'Connection'); } finally { setBusy(false); } }}>
       <label>Tuya client ID<input required value={clientId} onChange={e => setClientId(e.target.value)} autoComplete="off" /></label>
       <label>Tuya client secret<input type="password" required value={clientSecret} onChange={e => setClientSecret(e.target.value)} autoComplete="off" /></label>
       <label>Data center<Select value={region} onValueChange={setRegion}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{['eu','us','cn','in'].map(r => <SelectItem key={r} value={r}>{r.toUpperCase()}</SelectItem>)}</SelectContent></Select></label>
       <label>Motion status code<input required value={motionCode} onChange={e => setMotionCode(e.target.value)} placeholder="Copy the sensor status code from Tuya" /></label>
       <p>Configure lights in Devices: normal lights default to off, RGB lights default to blinking red. Each device's actual writable commands are read from Tuya before an action is sent.</p>
-      <button className="arm-button" disabled={busy}>{busy ? 'Saving…' : 'Save and connect'}</button>
+      <p>Check all four details carefully. Saving locks them even if Tuya later rejects the connection. This app has no edit or delete option for saved connection details.</p>
+      <label><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />I understand these connection details cannot be changed after saving.</label>
+      <button className="arm-button" disabled={busy || !confirmed}>{busy ? 'Saving…' : 'Save permanently and connect'}</button>
     </form>}
   </section>;
 }

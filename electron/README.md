@@ -9,6 +9,7 @@ Run `bun install`, then `bun run desktop:build`. On Windows install the packagin
 ## Configure on Windows
 
 Open Settings in the updated desktop app. Enter the Tuya Cloud project client ID/secret, the region matching the data center, and the motion status code. Obtain these from the Tuya Developer Platform project and API Explorer. Never paste credentials into chat.
+Check these details carefully and confirm before saving: the first successful encrypted save permanently locks all four connection fields, even if Tuya subsequently rejects the connection. Existing saved connections are also locked. There is no in-app edit or delete operation; unreadable saved configuration is never overwritten. The lock persists across restarts but cannot prevent someone from manually deleting app files outside the app.
 
 Use Devices to add or edit device IDs, names, types and motion actions, or delete devices. Sensor actions are monitoring or no action; lights/sockets support on/off; RGB supports solid red and blinking red. Normal lights default to off, RGB to blinking red. Save a device before reading its writable functions/status codes or testing the saved action. Device tests require explicit confirmation and temporarily change real hardware, then attempt restoration. Disarm and unlock before editing; arming/configuration changes are blocked during a test.
 
