@@ -1,4 +1,5 @@
 # Current work
+- Pending: save entered information permanently and prevent changes; waiting for the user to identify which fields should be locked.
 - Done: restored seven supplied pages, with recreated styling and session-only browser demonstrations.
 - Done: added Electron main/preload/renderer, validated IPC, display coverage, Windows lock/media pause, and authentication-gated restoration.
 - Done: encrypted local Tuya configuration, signed requests, sensor/light polling, and configurable lighting commands.
